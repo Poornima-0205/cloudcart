@@ -1,0 +1,28 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check Python
+        run: python3 -m py_compile backend/app.py
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE }}
+          aws-region: us-east-1
+      - name: Build, push and deploy
+        run: |
+          REG=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.us-east-1.amazonaws.com
+          aws ecr get-login-password | docker login -u AWS --password-stdin $REG
+          B=$REG/cloudcart-backend:$GITHUB_SHA
+          F=$REG/cloudcart-frontend:$GITHUB_SHA
+          docker build -t $B backend && docker push $B
+          docker build -t $F frontend && docker push $F
+          ID=$(aws ssm send-command --instance-ids ${{ vars.INSTANCE_ID }} --document-name AWS-RunShellScript --parameters "commands=bash /opt/cloudcart/deploy.sh $B $F" --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id $ID --instance-id ${{ vars.INSTANCE_ID }}
